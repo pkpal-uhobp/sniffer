@@ -5,12 +5,12 @@
 ## Кратко о синтаксисе
 ```text
 # Windows (PowerShell)
-.\build\target_exec.exe --interface <name> [options]
-.\build\target_exec.exe --list-interfaces
+.\target_exec.exe --interface "\\Device\\NPF_{GUID}" [options]
+.\target_exec.exe --list-interfaces
 
 # Linux/macOS (bash)
-./build/target_exec --interface <name> [options]
-./build/target_exec --list-interfaces
+./target_exec --interface "eth0" [options]
+./target_exec --list-interfaces
 ```
 
 - `--list-interfaces` работает без других параметров (печатает список интерфейсов).
@@ -75,45 +75,91 @@
 
 ### Показать интерфейсы
 ```text
-.\build\target_exec.exe --list-interfaces
+.\target_exec.exe --list-interfaces
 ```
 ```text
-./build/target_exec --list-interfaces
+./target_exec --list-interfaces
 ```
 
 ### Захват TCP трафика, 10 пакетов
 ```text
-.\build\target_exec.exe --interface <name> --protocol tcp --count 10
+.\target_exec.exe --interface "\\Device\\NPF_{GUID}" --protocol tcp --count 10
 ```
 ```text
-./build/target_exec --interface <name> --protocol tcp --count 10
+./target_exec --interface "eth0" --protocol tcp --count 10
 ```
 
 ### Фильтр по IP и порту
 ```text
-.\build\target_exec.exe --interface <name> --src-ip 192.168.0.10 --dst-port 443
+.\target_exec.exe --interface "\\Device\\NPF_{GUID}" --src-ip 192.168.0.10 --dst-port 443
 ```
 ```text
-./build/target_exec --interface <name> --src-ip 192.168.0.10 --dst-port 443
+./target_exec --interface "eth0" --src-ip 192.168.0.10 --dst-port 443
 ```
 
 ### Payload в ASCII, ограничить длину
 ```text
-.\build\target_exec.exe --interface <name> --payload ascii --payload-len 128
+.\target_exec.exe --interface "\\Device\\NPF_{GUID}" --payload ascii --payload-len 128
 ```
 ```text
-./build/target_exec --interface <name> --payload ascii --payload-len 128
+./target_exec --interface "eth0" --payload ascii --payload-len 128
 ```
 
 ### Экспорт в TXT и CSV
 ```text
-.\build\target_exec.exe --interface <name> --export stats.txt --export-csv stats.csv
+.\target_exec.exe --interface "\\Device\\NPF_{GUID}" --export stats.txt --export-csv stats.csv
 ```
 ```text
-./build/target_exec --interface <name> --export stats.txt --export-csv stats.csv
+./target_exec --interface "eth0" --export stats.txt --export-csv stats.csv
+```
+
+## Тест всех команд и опций (Windows, PowerShell)
+Используй конкретный GUID из вывода `--list-interfaces`:
+```text
+$iface = "\\Device\\NPF_{54CF8FB3-4944-437E-A8A5-8DACD726A492}"
+
+# Справка
+.\target_exec.exe --help
+
+# Список интерфейсов
+.\target_exec.exe --list-interfaces
+
+# Базовый запуск (без фильтров)
+.\target_exec.exe --interface "$iface" --count 5
+
+# Фильтр по протоколу
+.\target_exec.exe --interface "$iface" --protocol tcp --count 5
+.\target_exec.exe --interface "$iface" --protocol udp --count 5
+.\target_exec.exe --interface "$iface" --protocol icmp --count 5
+
+# Фильтры по IP
+.\target_exec.exe --interface "$iface" --src-ip 192.168.0.10 --count 5
+.\target_exec.exe --interface "$iface" --dst-ip 8.8.8.8 --count 5
+
+# Фильтры по портам
+.\target_exec.exe --interface "$iface" --src-port 443 --count 5
+.\target_exec.exe --interface "$iface" --dst-port 443 --count 5
+
+# Комбинированный фильтр
+.\target_exec.exe --interface "$iface" --protocol tcp --src-ip 192.168.0.10 --dst-port 443 --count 5
+
+# Payload режимы
+.\target_exec.exe --interface "$iface" --payload hex --payload-len 64 --count 5
+.\target_exec.exe --interface "$iface" --payload ascii --payload-len 64 --count 5
+.\target_exec.exe --interface "$iface" --payload none --count 5
+
+# Управление захватом
+.\target_exec.exe --interface "$iface" --timeout 2000 --snaplen 1024 --count 5
+.\target_exec.exe --interface "$iface" --no-promisc --count 5
+
+# Экспорт (TXT и CSV)
+.\target_exec.exe --interface "$iface" --export stats.txt --count 5
+.\target_exec.exe --interface "$iface" --export-csv stats.csv --count 5
+.\target_exec.exe --interface "$iface" --export stats.txt --export-csv stats.csv --count 5
 ```
 
 ## Важные замечания
 - Для ICMP параметры `--src-port` и `--dst-port` игнорируются.
 - Для захвата нужны права администратора/root.
 - Утилита предназначена только для анализа собственного трафика или сети с разрешением на мониторинг.
+- На Windows указывай полный путь интерфейса из `--list-interfaces`, например `\\Device\\NPF_{GUID}` (включая префикс и фигурные скобки).
