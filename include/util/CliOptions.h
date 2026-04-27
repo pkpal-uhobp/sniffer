@@ -12,26 +12,22 @@ enum class ProtocolFilter {
 };
 
 enum class PayloadFormat {
+    None,
     Hex,
     Ascii
-};
-
-enum class ExportFormat {
-    None,
-    Pcap,
-    Csv,
-    Txt
 };
 
 struct CliOptions {
     bool listInterfaces = false;
     std::string interfaceName;
-    std::optional<std::string> ipFilter;
-    std::optional<uint16_t> portFilter;
+    std::optional<std::string> srcIpFilter;
+    std::optional<std::string> dstIpFilter;
+    std::optional<uint16_t> srcPortFilter;
+    std::optional<uint16_t> dstPortFilter;
     ProtocolFilter protocol = ProtocolFilter::Any;
-    PayloadFormat payloadFormat = PayloadFormat::Hex;
-    ExportFormat exportFormat = ExportFormat::None;
-    std::string outputFile;
+    PayloadFormat payloadFormat = PayloadFormat::None;
+    std::string exportTxtFile;
+    std::string exportCsvFile;
     int packetCount = -1;
     int snapLen = 65535;
     int timeoutMs = 1000;

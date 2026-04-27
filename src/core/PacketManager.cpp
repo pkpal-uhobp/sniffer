@@ -3,9 +3,18 @@
 #include "util/ByteUtils.h"
 
 #include <algorithm>
+#include <csignal>
 #include <iostream>
 
 namespace {
+
+PacketManager* g_activeManager = nullptr;
+
+void handleSigint(int) {
+    if (g_activeManager) {
+        g_activeManager->requestStop();
+    }
+}
 
 std::string protocolToString(uint8_t proto) {
     switch (proto) {
@@ -20,6 +29,11 @@ std::string protocolToString(uint8_t proto) {
 
 PacketManager::PacketManager(const CliOptions& options) : options_(options) {}
 
+void PacketManager::requestStop() {
+    interrupted_ = true;
+    engine_.stopCapture();
+}
+
 int PacketManager::run() {
     std::string error;
     if (!engine_.open(options_.interfaceName, options_.snapLen, options_.promiscuous, options_.timeoutMs, error)) {
@@ -27,8 +41,8 @@ int PacketManager::run() {
         return 1;
     }
 
-    if (options_.protocol == ProtocolFilter::Icmp && options_.portFilter) {
-        std::cerr << "Warning: port filter is ignored for ICMP.\n";
+    if (options_.protocol == ProtocolFilter::Icmp && (options_.srcPortFilter || options_.dstPortFilter)) {
+        std::cerr << "Warning: port filters are ignored for ICMP.\n";
     }
 
     std::string bpf = buildBpfFilter();
@@ -37,26 +51,24 @@ int PacketManager::run() {
         return 1;
     }
 
-    if (options_.exportFormat == ExportFormat::Pcap) {
-        pcapDumper_ = engine_.openDumper(options_.outputFile, error);
-        if (!pcapDumper_) {
-            std::cerr << "Failed to open pcap output: " << error << "\n";
-            return 1;
-        }
-    } else if (options_.exportFormat == ExportFormat::Csv) {
-        logWriter_ = std::make_unique<CsvLogWriter>(options_.outputFile);
-    } else if (options_.exportFormat == ExportFormat::Txt) {
-        logWriter_ = std::make_unique<TxtLogWriter>(options_.outputFile);
+    if (!options_.exportTxtFile.empty()) {
+        logWriters_.push_back(std::make_unique<TxtLogWriter>(options_.exportTxtFile));
     }
+    if (!options_.exportCsvFile.empty()) {
+        logWriters_.push_back(std::make_unique<CsvLogWriter>(options_.exportCsvFile));
+    }
+
+    g_activeManager = this;
+    std::signal(SIGINT, handleSigint);
 
     if (!engine_.startCapture(options_.packetCount, &PacketManager::onPacket, reinterpret_cast<u_char*>(this), error)) {
         std::cerr << "Capture failed: " << error << "\n";
         return 1;
     }
 
-    if (pcapDumper_) {
-        engine_.closeDumper(pcapDumper_);
-        pcapDumper_ = nullptr;
+    printFinalReport();
+    for (const auto& writer : logWriters_) {
+        writer->writeSummary(stats_);
     }
 
     return 0;
@@ -68,12 +80,9 @@ void PacketManager::onPacket(u_char* user, const pcap_pkthdr* header, const u_ch
 }
 
 void PacketManager::handlePacket(const pcap_pkthdr* header, const uint8_t* data) {
-    if (pcapDumper_) {
-        pcap_dump(reinterpret_cast<u_char*>(pcapDumper_), header, data);
-    }
-
     EthernetPacket packet(header, data);
     if (!packet.parse()) {
+        stats_.addPacket(header->caplen, 0, "", "");
         return;
     }
 
@@ -91,9 +100,12 @@ void PacketManager::handlePacket(const pcap_pkthdr* header, const uint8_t* data)
     }
 
     printPacket(packet, ipPacket, transport, payloadOffset, payloadLength);
-    writeLog(packet, ipPacket, transport);
+    writeLog(packet, ipPacket, transport, payloadLength);
 
-    stats_.addPacket(header->caplen);
+    uint8_t proto = ipPacket ? ipPacket->protocol() : 0;
+    stats_.addPacket(header->caplen, proto,
+                     ipPacket ? ipPacket->srcIp() : "",
+                     ipPacket ? ipPacket->dstIp() : "");
     maybeReportStats();
 }
 
@@ -120,12 +132,21 @@ std::string PacketManager::buildBpfFilter() const {
             break;
     }
 
-    if (options_.ipFilter) {
-        append("host " + *options_.ipFilter);
+    if (options_.srcIpFilter) {
+        append("src host " + *options_.srcIpFilter);
     }
 
-    if (options_.portFilter && options_.protocol != ProtocolFilter::Icmp) {
-        append("port " + std::to_string(*options_.portFilter));
+    if (options_.dstIpFilter) {
+        append("dst host " + *options_.dstIpFilter);
+    }
+
+    if (options_.protocol != ProtocolFilter::Icmp) {
+        if (options_.srcPortFilter) {
+            append("src port " + std::to_string(*options_.srcPortFilter));
+        }
+        if (options_.dstPortFilter) {
+            append("dst port " + std::to_string(*options_.dstPortFilter));
+        }
     }
 
     return filter;
@@ -134,10 +155,11 @@ std::string PacketManager::buildBpfFilter() const {
 void PacketManager::printPacket(const EthernetPacket& packet, const IPPacket* ipPacket,
                                 const TcpUdpPacket* transport, size_t payloadOffset,
                                 size_t payloadLength) const {
-    std::cout << "[" << ByteUtils::formatTimestamp(packet.timestamp()) << "] ";
+    std::cout << "[" << ByteUtils::formatTimestamp(packet.timestamp()) << "] "
+              << packet.srcMac() << " -> " << packet.dstMac();
 
     if (ipPacket) {
-        std::cout << ipPacket->srcIp();
+        std::cout << " | " << ipPacket->srcIp();
         if (transport && (transport->protocol() == 6 || transport->protocol() == 17)) {
             std::cout << ':' << transport->srcPort();
         }
@@ -145,18 +167,18 @@ void PacketManager::printPacket(const EthernetPacket& packet, const IPPacket* ip
         if (transport && (transport->protocol() == 6 || transport->protocol() == 17)) {
             std::cout << ':' << transport->dstPort();
         }
-        std::cout << " | " << protocolToString(ipPacket->protocol())
+        std::cout << " | proto=" << protocolToString(ipPacket->protocol())
                   << " | ttl=" << static_cast<int>(ipPacket->ttl());
         if (transport && transport->protocol() == 6) {
             std::cout << " | flags=" << transport->flagsToString();
         }
     } else {
-        std::cout << packet.srcMac() << " -> " << packet.dstMac() << " | proto=UNKNOWN";
+        std::cout << " | - -> - | proto=OTHER";
     }
 
-    std::cout << " | len=" << packet.length() << "\n";
+    std::cout << " | len=" << packet.length() << " | payload_len=" << payloadLength << "\n";
 
-    if (payloadLength > 0) {
+    if (payloadLength > 0 && options_.payloadFormat != PayloadFormat::None) {
         const auto& raw = packet.rawPayload();
         size_t safeOffset = payloadOffset;
         if (safeOffset < raw.size()) {
@@ -179,8 +201,9 @@ void PacketManager::maybeReportStats() {
     }
 }
 
-void PacketManager::writeLog(const EthernetPacket& packet, const IPPacket* ipPacket, const TcpUdpPacket* transport) const {
-    if (!logWriter_) {
+void PacketManager::writeLog(const EthernetPacket& packet, const IPPacket* ipPacket, const TcpUdpPacket* transport,
+                             size_t payloadLength) const {
+    if (logWriters_.empty()) {
         return;
     }
 
@@ -189,23 +212,35 @@ void PacketManager::writeLog(const EthernetPacket& packet, const IPPacket* ipPac
     summary.srcMac = packet.srcMac();
     summary.dstMac = packet.dstMac();
     summary.length = packet.length();
+    summary.payloadLength = static_cast<uint32_t>(payloadLength);
+    summary.protocol = ipPacket ? protocolToString(ipPacket->protocol()) : "OTHER";
 
     if (ipPacket) {
         summary.srcIp = ipPacket->srcIp();
         summary.dstIp = ipPacket->dstIp();
-        summary.protocol = protocolToString(ipPacket->protocol());
+    } else {
+        summary.srcIp = "-";
+        summary.dstIp = "-";
     }
 
     if (transport && (transport->protocol() == 6 || transport->protocol() == 17)) {
         summary.srcPort = std::to_string(transport->srcPort());
         summary.dstPort = std::to_string(transport->dstPort());
-        summary.tcpFlags = transport->flagsToString();
+    } else {
+        summary.srcPort = "-";
+        summary.dstPort = "-";
     }
 
-    logWriter_->writeRecord(summary);
+    summary.tcpFlags = (transport && transport->protocol() == 6) ? transport->flagsToString() : "-";
+
+    for (const auto& writer : logWriters_) {
+        writer->writeRecord(summary);
+    }
 }
 
-
-
-
-
+void PacketManager::printFinalReport() const {
+    std::cout << "\n=== Session Summary ===\n" << stats_.summaryText();
+    if (interrupted_) {
+        std::cout << "Capture stopped by user.\n";
+    }
+}

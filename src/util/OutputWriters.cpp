@@ -1,6 +1,6 @@
 #include "util/OutputWriters.h"
 
-#include <iomanip>
+#include "util/Stats.h"
 
 namespace {
 
@@ -17,11 +17,12 @@ std::string safeField(const std::string& value) {
 } // namespace
 
 CsvLogWriter::CsvLogWriter(const std::string& path) : out_(path, std::ios::out | std::ios::trunc) {
-    out_ << "timestamp,src_mac,dst_mac,src_ip,dst_ip,protocol,src_port,dst_port,tcp_flags,length\n";
+    out_ << "record_type,timestamp,src_mac,dst_mac,src_ip,dst_ip,protocol,src_port,dst_port,tcp_flags,length,payload_len,summary_metric,summary_value\n";
 }
 
 void CsvLogWriter::writeRecord(const PacketSummary& summary) {
-    out_ << safeField(summary.timestamp) << ','
+    out_ << safeField(summary.recordType) << ','
+         << safeField(summary.timestamp) << ','
          << safeField(summary.srcMac) << ','
          << safeField(summary.dstMac) << ','
          << safeField(summary.srcIp) << ','
@@ -30,7 +31,14 @@ void CsvLogWriter::writeRecord(const PacketSummary& summary) {
          << safeField(summary.srcPort) << ','
          << safeField(summary.dstPort) << ','
          << safeField(summary.tcpFlags) << ','
-         << summary.length << '\n';
+         << summary.length << ','
+         << summary.payloadLength << ",,\n";
+}
+
+void CsvLogWriter::writeSummary(const TrafficStats& stats) {
+    for (const auto& entry : stats.summaryMetrics()) {
+        out_ << "summary,,,,,,,,,,," << safeField(entry.first) << ',' << safeField(entry.second) << '\n';
+    }
 }
 
 TxtLogWriter::TxtLogWriter(const std::string& path) : out_(path, std::ios::out | std::ios::trunc) {}
@@ -43,6 +51,10 @@ void TxtLogWriter::writeRecord(const PacketSummary& summary) {
          << " | " << summary.protocol
          << " | flags=" << summary.tcpFlags
          << " | len=" << summary.length
+         << " | payload_len=" << summary.payloadLength
          << '\n';
 }
 
+void TxtLogWriter::writeSummary(const TrafficStats& stats) {
+    out_ << "\n=== Summary ===\n" << stats.summaryText();
+}

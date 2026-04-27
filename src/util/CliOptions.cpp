@@ -44,28 +44,41 @@ bool parseCli(int argc, char** argv, CliOptions& options, std::string& error) {
         if (arg == "--help" || arg == "-h") {
             return false;
         }
-        if (arg == "--list") {
+        if (arg == "--list-interfaces" || arg == "--list") {
             options.listInterfaces = true;
             continue;
         }
-        if (arg == "--iface" && i + 1 < argc) {
+        if ((arg == "--interface" || arg == "--iface") && i + 1 < argc) {
             options.interfaceName = argv[++i];
             continue;
         }
-        if (arg == "--ip" && i + 1 < argc) {
-            options.ipFilter = std::string(argv[++i]);
+        if (arg == "--src-ip" && i + 1 < argc) {
+            options.srcIpFilter = std::string(argv[++i]);
             continue;
         }
-        if (arg == "--port" && i + 1 < argc) {
+        if (arg == "--dst-ip" && i + 1 < argc) {
+            options.dstIpFilter = std::string(argv[++i]);
+            continue;
+        }
+        if (arg == "--src-port" && i + 1 < argc) {
             uint16_t port = 0;
             if (!parseUint16(argv[++i], port)) {
-                error = "Invalid port value";
+                error = "Invalid source port value";
                 return false;
             }
-            options.portFilter = port;
+            options.srcPortFilter = port;
             continue;
         }
-        if (arg == "--proto" && i + 1 < argc) {
+        if (arg == "--dst-port" && i + 1 < argc) {
+            uint16_t port = 0;
+            if (!parseUint16(argv[++i], port)) {
+                error = "Invalid destination port value";
+                return false;
+            }
+            options.dstPortFilter = port;
+            continue;
+        }
+        if (arg == "--protocol" && i + 1 < argc) {
             std::string proto = argv[++i];
             if (proto == "tcp") {
                 options.protocol = ProtocolFilter::Tcp;
@@ -73,8 +86,6 @@ bool parseCli(int argc, char** argv, CliOptions& options, std::string& error) {
                 options.protocol = ProtocolFilter::Udp;
             } else if (proto == "icmp") {
                 options.protocol = ProtocolFilter::Icmp;
-            } else if (proto == "all") {
-                options.protocol = ProtocolFilter::Any;
             } else {
                 error = "Unknown protocol: " + proto;
                 return false;
@@ -87,6 +98,8 @@ bool parseCli(int argc, char** argv, CliOptions& options, std::string& error) {
                 options.payloadFormat = PayloadFormat::Hex;
             } else if (fmt == "ascii") {
                 options.payloadFormat = PayloadFormat::Ascii;
+            } else if (fmt == "none") {
+                options.payloadFormat = PayloadFormat::None;
             } else {
                 error = "Unknown payload format: " + fmt;
                 return false;
@@ -94,21 +107,11 @@ bool parseCli(int argc, char** argv, CliOptions& options, std::string& error) {
             continue;
         }
         if (arg == "--export" && i + 1 < argc) {
-            std::string fmt = argv[++i];
-            if (fmt == "pcap") {
-                options.exportFormat = ExportFormat::Pcap;
-            } else if (fmt == "csv") {
-                options.exportFormat = ExportFormat::Csv;
-            } else if (fmt == "txt") {
-                options.exportFormat = ExportFormat::Txt;
-            } else {
-                error = "Unknown export format: " + fmt;
-                return false;
-            }
+            options.exportTxtFile = argv[++i];
             continue;
         }
-        if (arg == "--out" && i + 1 < argc) {
-            options.outputFile = argv[++i];
+        if (arg == "--export-csv" && i + 1 < argc) {
+            options.exportCsvFile = argv[++i];
             continue;
         }
         if (arg == "--count" && i + 1 < argc) {
@@ -155,31 +158,27 @@ bool parseCli(int argc, char** argv, CliOptions& options, std::string& error) {
         return false;
     }
 
-    if (options.exportFormat != ExportFormat::None && options.outputFile.empty()) {
-        error = "--out is required when using --export";
-        return false;
-    }
-
     return true;
 }
 
 void printUsage() {
-    std::cout << "Packet Sniffer MVP 1.0\n";
-    std::cout << "Usage: sniffer --iface <name> [options]\n\n";
+    std::cout << "Traffic Analyzer MVP\n";
+    std::cout << "Usage: target_exec --interface <name> [options]\n\n";
     std::cout << "Options:\n";
-    std::cout << "  --list                 List interfaces\n";
-    std::cout << "  --iface <name>         Capture interface\n";
-    std::cout << "  --ip <addr>            Filter by IP address\n";
-    std::cout << "  --port <n>             Filter by port\n";
-    std::cout << "  --proto <tcp|udp|icmp|all>\n";
-    std::cout << "  --payload <hex|ascii>  Payload output format\n";
-    std::cout << "  --payload-len <n>      Max payload bytes to print\n";
-    std::cout << "  --export <pcap|csv|txt>\n";
-    std::cout << "  --out <path>           Export file path\n";
-    std::cout << "  --count <n>            Stop after N packets\n";
-    std::cout << "  --snaplen <n>          Capture snap length\n";
-    std::cout << "  --timeout <ms>         Capture timeout\n";
-    std::cout << "  --no-promisc           Disable promiscuous mode\n";
-    std::cout << "  --help                 Show this help\n";
+    std::cout << "  --list-interfaces       List interfaces\n";
+    std::cout << "  --interface <name>      Capture interface\n";
+    std::cout << "  --protocol <tcp|udp|icmp>\n";
+    std::cout << "  --src-ip <addr>         Source IP filter\n";
+    std::cout << "  --dst-ip <addr>         Destination IP filter\n";
+    std::cout << "  --src-port <n>          Source port filter\n";
+    std::cout << "  --dst-port <n>          Destination port filter\n";
+    std::cout << "  --payload <hex|ascii|none>\n";
+    std::cout << "  --payload-len <n>        Max payload bytes to print\n";
+    std::cout << "  --export <file.txt>      Export TXT report\n";
+    std::cout << "  --export-csv <file.csv>  Export CSV report\n";
+    std::cout << "  --count <n>              Stop after N packets\n";
+    std::cout << "  --snaplen <n>            Capture snap length\n";
+    std::cout << "  --timeout <ms>           Capture timeout\n";
+    std::cout << "  --no-promisc             Disable promiscuous mode\n";
+    std::cout << "  --help                   Show this help\n";
 }
-

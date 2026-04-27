@@ -28,7 +28,7 @@ int SnifferApp::run(int argc, char** argv) {
     }
 
     if (options.interfaceName.empty()) {
-        std::cerr << "Error: --iface is required\n";
+        std::cerr << "Error: --interface is required\n";
         printUsage();
         return 1;
     }
@@ -54,10 +54,11 @@ bool SnifferApp::showInterfaces() const {
 
 bool SnifferApp::ensureAdmin() const {
     if (!AdminCheck::isElevated()) {
-        std::cerr << "Error: Administrator/root privileges are required to capture packets.\n";
+        std::cerr << "Error: Administrator/root privileges are required to capture packets.\n"
+                  << "Windows: run PowerShell as Administrator.\n"
+                  << "Linux: use sudo ./target_exec --interface <name>\n";
         return false;
     }
     return true;
 }
-
 
