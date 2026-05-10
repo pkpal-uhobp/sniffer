@@ -16,6 +16,10 @@ public:
     int run();
     void requestStop();
 
+#ifdef UNIT_TESTS
+    std::string buildBpfForTests() const { return buildBpfFilter(); }
+#endif
+
 private:
     static void onPacket(u_char* user, const pcap_pkthdr* header, const u_char* data);
     void handlePacket(const pcap_pkthdr* header, const uint8_t* data);

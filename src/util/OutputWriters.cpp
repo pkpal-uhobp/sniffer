@@ -18,6 +18,7 @@ std::string safeField(const std::string& value) {
 
 CsvLogWriter::CsvLogWriter(const std::string& path) : out_(path, std::ios::out | std::ios::trunc) {
     out_ << "record_type,timestamp,src_mac,dst_mac,src_ip,dst_ip,protocol,src_port,dst_port,tcp_flags,length,payload_len,summary_metric,summary_value\n";
+    out_.flush();
 }
 
 void CsvLogWriter::writeRecord(const PacketSummary& summary) {
@@ -33,12 +34,14 @@ void CsvLogWriter::writeRecord(const PacketSummary& summary) {
          << safeField(summary.tcpFlags) << ','
          << summary.length << ','
          << summary.payloadLength << ",,\n";
+    out_.flush();
 }
 
 void CsvLogWriter::writeSummary(const TrafficStats& stats) {
     for (const auto& entry : stats.summaryMetrics()) {
         out_ << "summary,,,,,,,,,,," << safeField(entry.first) << ',' << safeField(entry.second) << '\n';
     }
+    out_.flush();
 }
 
 TxtLogWriter::TxtLogWriter(const std::string& path) : out_(path, std::ios::out | std::ios::trunc) {}
@@ -53,8 +56,10 @@ void TxtLogWriter::writeRecord(const PacketSummary& summary) {
          << " | len=" << summary.length
          << " | payload_len=" << summary.payloadLength
          << '\n';
+    out_.flush();
 }
 
 void TxtLogWriter::writeSummary(const TrafficStats& stats) {
     out_ << "\n=== Summary ===\n" << stats.summaryText();
+    out_.flush();
 }
